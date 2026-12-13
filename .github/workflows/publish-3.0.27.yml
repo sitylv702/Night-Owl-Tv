@@ -1,0 +1,40 @@
+name: Publish NITEOWL TV 3.0.27
+on:
+  push:
+    branches: [release-3.0.27]
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'sitylv702/Night-Owl-Tv'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            /parts/
+            NiteOwl-3.0.27-SHA256.txt
+            NiteOwl-3.0.27-Notes.md
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Validate and publish the signed pair
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for variant in Shield Phone; do
+            apk="NiteOwl-$variant-3.0.27.apk"
+            cat "parts/$apk".0[0-6] > "$apk"
+          done
+          python3 - <<'PY'
+          from zipfile import ZipFile, ZipInfo, ZIP_STORED
+          from pathlib import Path
+          with ZipFile('NiteOwl-3.0.27.zip', 'w') as archive:
+              for name in ['NiteOwl-Shield-3.0.27.apk','NiteOwl-Phone-3.0.27.apk']:
+                  info=ZipInfo(name,(2026,12,12,0,0,0))
+                  info.external_attr=0o100644 << 16
+                  archive.writestr(info,Path(name).read_bytes(),compress_type=ZIP_STORED)
+          PY
+          sha256sum --check NiteOwl-3.0.27-SHA256.txt
+          gh release create v3.0.27 --target "$GITHUB_SHA" --title 'NITEOWL TV 3.0.27' --notes-file NiteOwl-3.0.27-Notes.md NiteOwl-Shield-3.0.27.apk NiteOwl-Phone-3.0.27.apk NiteOwl-3.0.27.zip NiteOwl-3.0.27-SHA256.txt
