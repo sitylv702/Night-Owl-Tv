@@ -1,0 +1,67 @@
+name: Publish NITEOWL TV
+run-name: Publish NITEOWL TV from ${{ github.ref_name }}
+on:
+  push:
+    branches: ['release-*']
+permissions:
+  contents: write
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'sitylv702/Night-Owl-Tv'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            /parts/
+            /NiteOwl-*-SHA256.txt
+            /NiteOwl-*-Notes.md
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Validate and publish the signed pair
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#release-}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          export version
+          sums="NiteOwl-$version-SHA256.txt"
+          notes="NiteOwl-$version-Notes.md"
+          tag="v$version"
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          test -x "$signer"
+          for variant in Shield Phone; do
+            apk="NiteOwl-$variant-$version.apk"
+            cat "parts/$apk".[0-9][0-9] > "$apk"
+            "$signer" verify --print-certs "$apk" > "$RUNNER_TEMP/cert"
+            grep -Fx 'Signer #1 certificate SHA-256 digest: 9c1c7f2e58d47fa67f38029e317c2c234c40203049a4b263e439c0b2bcd73837' "$RUNNER_TEMP/cert"
+          done
+          python3 - <<'PY'
+          import os
+          from zipfile import ZipFile, ZipInfo, ZIP_STORED
+          from pathlib import Path
+          v=os.environ['version']
+          with ZipFile(f'NiteOwl-{v}.zip', 'w') as archive:
+              for name in [f'NiteOwl-Shield-{v}.apk',f'NiteOwl-Phone-{v}.apk']:
+                  info=ZipInfo(name,(2026,12,13,0,0,0))
+                  info.external_attr=0o100644 << 16
+                  archive.writestr(info,Path(name).read_bytes(),compress_type=ZIP_STORED)
+          PY
+          sha256sum --strict --check "$sums"
+          files=("NiteOwl-Shield-$version.apk" "NiteOwl-Phone-$version.apk" "NiteOwl-$version.zip" "$sums")
+          if gh release view "$tag" >/dev/null 2>&1; then
+            [[ "$(gh release view "$tag" --json targetCommitish -q .targetCommitish)" == "$GITHUB_SHA" ]]
+          else
+            gh release create "$tag" --target "$GITHUB_SHA" --latest --title "NITEOWL TV $version" --notes-file "$notes" "${files[@]}"
+          fi
+          for asset in "${files[@]}"; do
+            url="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$asset"
+            curl -fsSL --retry 4 --retry-delay 3 --retry-all-errors --max-time 120 --output "$RUNNER_TEMP/download" "$url"
+            cmp "$asset" "$RUNNER_TEMP/download"
+            echo "Anonymous download verified for $asset"
+          done
