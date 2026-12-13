@@ -33,13 +33,15 @@ jobs:
           sums="NiteOwl-$version-SHA256.txt"
           notes="NiteOwl-$version-Notes.md"
           tag="v$version"
-          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          if [[ ! -x "$signer" ]]; then "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;35.0.0'; fi
           test -x "$signer"
+          if [[ -n "${JAVA_HOME_17_X64:-}" ]]; then export JAVA_HOME="$JAVA_HOME_17_X64"; fi
           for variant in Shield Phone; do
             apk="NiteOwl-$variant-$version.apk"
             cat "parts/$apk".[0-9][0-9] > "$apk"
-            "$signer" verify --print-certs "$apk" > "$RUNNER_TEMP/cert"
-            grep -Fx 'Signer #1 certificate SHA-256 digest: 9c1c7f2e58d47fa67f38029e317c2c234c40203049a4b263e439c0b2bcd73837' "$RUNNER_TEMP/cert"
+            "$signer" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/cert"
+            grep -Fi 'Signer #1 certificate SHA-256 digest: 9c1c7f2e58d47fa67f38029e317c2c234c40203049a4b263e439c0b2bcd73837' "$RUNNER_TEMP/cert"
           done
           python3 - <<'PY'
           import os
